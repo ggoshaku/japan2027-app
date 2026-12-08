@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#CBD5B9">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Япония">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<title>Япония</title>
+<style>
+  :root{--bg:#CBD5B9;--card:#F4F1E8;--ink:#2B3326;--mute:#5F6858;--red:#C8372D;--line:rgba(43,51,38,.18)}
+  html.dark{--bg:#151823;--card:#1F2331;--ink:#ECE8DF;--mute:#A5A9B5;--line:rgba(236,232,223,.18)}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,system-ui,sans-serif;
+    padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+  #load{display:flex;min-height:90vh;align-items:center;justify-content:center;flex-direction:column;gap:14px;padding:24px;text-align:center}
+  #load button{display:none}
+  #load.err button{display:block}
+  #setup{max-width:520px;margin:0 auto;padding:28px 22px 40px}
+  h1{margin:0 0 6px;font-size:28px}
+  .card{background:var(--card);border-radius:16px;padding:16px 18px;margin:16px 0}
+  ol{margin:8px 0 0;padding-left:22px}
+  li{margin:4px 0}
+  a{color:var(--red)}
+  b{font-weight:650}
+  .mute{color:var(--mute);font-size:14px}
+  input{width:100%;font:16px ui-monospace,monospace;padding:13px 14px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+  button{font:600 16px -apple-system,system-ui,sans-serif;padding:13px 18px;border:0;border-radius:12px;background:var(--red);color:#fff;width:100%;margin-top:10px}
+  button:disabled{opacity:.5}
+  #msg{min-height:22px;margin-top:10px;color:var(--red)}
+</style>
+<script>
+  // тема загрузчика — как на сайте: выбранная там или системная
+  try{const t=localStorage.getItem('japan2027.theme')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
+    if(t==='dark'){document.documentElement.className='dark';document.querySelector('meta[name=theme-color]').content='#14172A'}}catch(e){}
+</script>
+</head>
+<body>
+<div id="load"><div id="lmsg">Загружаю сайт…</div><button id="retry">Попробовать ещё раз</button></div>
+
+<form id="setup" hidden autocomplete="off">
+  <h1>Япония 2027</h1>
+  <div class="mute">Сайт поездки Андрея, Ильи и Гоши</div>
+  <div class="card">
+    Сайт лежит в приватном репозитории, поэтому нужен <b>твой токен GitHub</b> — тот же, что вставляется на сайте для общего выбора отелей и галочек. Вводится один раз.
+    <ol>
+      <li><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Открыть страницу нового токена</a> (GitHub → Settings → Developer settings → Fine-grained tokens)</li>
+      <li>Repository access: <b>Only select repositories</b> → <b>ggoshaku/japan-trip-2027</b></li>
+      <li>Permissions → Contents: <b>Read and write</b> (read — чтобы загружать сайт, write — чтобы сохранялся общий выбор)</li>
+      <li>Expiration — до конца мая 2027, Generate token, скопировать</li>
+    </ol>
+    <p class="mute">Если в шаге 2 репозитория нет в списке — сделай классический токен: Tokens (classic) → галочка <b>repo</b>.</p>
+  </div>
+  <input id="tok" type="password" placeholder="github_pat_…" autocapitalize="off" autocorrect="off" spellcheck="false">
+  <button id="save" type="submit">Сохранить</button>
+  <div id="msg"></div>
+  <p class="mute">Токен хранится только на этом телефоне и отправляется только на GitHub.</p>
+</form>
+
+<script>
+const REPO='ggoshaku/japan-trip-2027',API='https://api.github.com/repos/'+REPO;
+const FILE=API+'/contents/site/index.html?ref=main';
+const TK='japan2027.gh',ET='japan2027.app.etag',UPD='japan2027.app.upd',CACHE='japan2027-site',PAGE='./__site.html';
+const $=id=>document.getElementById(id);
+const ls={get:k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
+
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+
+async function cached(){try{const r=await (await caches.open(CACHE)).match(PAGE);return r?await r.text():null}catch(e){return null}}
+async function store(html,etag){
+  try{await (await caches.open(CACHE)).put(PAGE,new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8'}}))}catch(e){}
+  ls.set(ET,etag||'');
+}
+
+// Встраивается в сайт: при открытии и при возврате в приложение проверяет GitHub;
+// если сайт поменялся — сохраняет новую версию и перезагружается.
+function updater(API,TK,ET,UPD,CACHE,PAGE){
+  let last=0,busy=false;
+  const toast=t=>{const d=document.createElement('div');d.textContent=t;
+    d.style.cssText='position:fixed;z-index:99999;left:50%;top:calc(12px + env(safe-area-inset-top));transform:translateX(-50%);padding:9px 16px;border-radius:20px;background:rgba(30,34,28,.88);color:#fff;font:600 14px -apple-system,system-ui,sans-serif;transition:opacity .4s';
+    document.body.appendChild(d);setTimeout(()=>{d.style.opacity=0;setTimeout(()=>d.remove(),500)},2200)};
+  async function check(){
+    if(busy||Date.now()-last<60000)return;busy=true;last=Date.now();
+    try{
+      const t=localStorage.getItem(TK);if(!t)return;
+      const h={Authorization:'Bearer '+t,Accept:'application/vnd.github.raw'},e=localStorage.getItem(ET);if(e)h['If-None-Match']=e;
+      const r=await fetch(API,{cache:'no-store',headers:h});if(r.status!==200)return;
+      const html=await r.text(),c=await caches.open(CACHE),old=await c.match(PAGE);
+      localStorage.setItem(ET,r.headers.get('ETag')||'');
+      if(old&&await old.text()===html)return;
+      await c.put(PAGE,new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8'}}));
+      sessionStorage.setItem(UPD,'1');location.reload();
+    }catch(x){}finally{busy=false}
+  }
+  setTimeout(()=>{try{if(sessionStorage.getItem(UPD)){sessionStorage.removeItem(UPD);toast('Сайт обновился')}}catch(x){}check()},800);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)check()});
+}
+
+function render(html){
+  const js=JSON.stringify,inj='<script>('+updater+')('+[FILE,TK,ET,UPD,CACHE,PAGE].map(s=>js(s)).join(',')+')<\/script>';
+  const i=html.indexOf('<head>'),page=i>=0?html.slice(0,i+6)+inj+html.slice(i+6):inj+html;
+  document.open();document.write(page);document.close();
+}
+
+async function get(tok,url,accept){
+  const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),30000);
+  try{const r=await fetch(url,{cache:'no-store',signal:ctl.signal,headers:{Authorization:'Bearer '+tok,Accept:accept}});
+    return {code:r.status,text:r.status===200?await r.text():null,etag:r.headers.get('ETag')}}
+  catch(e){return {code:-1}}finally{clearTimeout(tm)}
+}
+
+function setup(err){
+  $('load').hidden=true;$('setup').hidden=false;$('msg').textContent=err||'';
+}
+const NOREAD='Токен не может читать файлы '+REPO+'. Нужен доступ к этому репозиторию и Repository permissions → Contents: Read and write.';
+
+async function start(){
+  const tok=ls.get(TK);
+  if(!tok)return setup();
+  const html=await cached();
+  if(html)return render(html);          // свежесть проверит встроенный updater
+  $('load').hidden=false;$('setup').hidden=true;$('load').className='';$('lmsg').textContent='Загружаю сайт…';
+  const r=await get(tok,FILE,'application/vnd.github.raw');
+  if(r.code===200){await store(r.text,r.etag);return render(r.text)}
+  if(r.code===401)return setup('GitHub не принял токен (истёк или отозван). Вставь новый.');
+  if(r.code===403||r.code===404)return setup(NOREAD);
+  $('load').className='err';$('lmsg').textContent=r.code===-1?'Нет интернета — сайт загрузится, когда появится сеть.':'GitHub ответил ошибкой '+r.code+'.';
+}
+
+$('retry').onclick=start;
+$('setup').onsubmit=async ev=>{
+  ev.preventDefault();
+  const tok=$('tok').value.trim();if(!tok)return;
+  $('save').disabled=true;$('msg').textContent='Проверяю…';
+  const r=await get(tok,API+'/contents/site?ref=main','application/vnd.github+json');
+  $('save').disabled=false;
+  if(r.code===200){ls.set(TK,tok);$('tok').value='';return start()}
+  $('msg').textContent=r.code===-1?'Нет связи с GitHub, попробуй ещё раз.':r.code===401?'GitHub не принял токен — проверь, что скопирован целиком.':r.code===403||r.code===404?NOREAD:'GitHub не принял токен (код '+r.code+').';
+};
+start();
+</script>
+</body>
+</html>
